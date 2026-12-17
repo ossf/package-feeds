@@ -41,8 +41,9 @@ const (
 )
 
 var (
-	errJSON        = errors.New("error unmarshaling json response internally")
-	errUnpublished = errors.New("package is currently unpublished")
+	errInvalidTimestamp = errors.New("unexpected non-string timestamp")
+	errJSON             = errors.New("error unmarshaling json response internally")
+	errUnpublished      = errors.New("package is currently unpublished")
 )
 
 type Response struct {
@@ -109,7 +110,7 @@ func fetchPackageEvents(feed Feed) ([]PackageEvent, error) {
 // Gets the package version & corresponding created date from NPM. Returns
 // a slice of {}Package.
 func fetchPackage(feed Feed, pkgTitle string) ([]*Package, error) {
-	versionURL, err := url.JoinPath(feed.baseURL, pkgTitle)
+	versionURL, err := url.JoinPath(feed.baseURL, url.PathEscape(pkgTitle))
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,11 @@ func fetchPackage(feed Feed, pkgTitle string) ([]*Package, error) {
 	// are unordered.
 	versionSlice := []*Package{}
 	for version, timestamp := range versions {
-		date, err := time.Parse(time.RFC3339, timestamp.(string))
+		timestampStr, ok := timestamp.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w (%T) for package %s version %s", errInvalidTimestamp, timestamp, pkgTitle, version)
+		}
+		date, err := time.Parse(time.RFC3339, timestampStr)
 		if err != nil {
 			return nil, err
 		}
@@ -361,6 +366,7 @@ type Feed struct {
 }
 
 func New(feedOptions feeds.FeedOptions, eventHandler *events.Handler) (*Feed, error) {
+	//nolint:errcheck // DefaultTransport is a built-in *http.Transport.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	// Disable HTTP2. HTTP2 flow control hurts performance for large concurrent
 	// responses.
