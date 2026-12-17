@@ -46,7 +46,7 @@ func (srv *FeedGroupsHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) 
 			http.StatusInternalServerError)
 		return
 	}
-	_, err := w.Write([]byte(fmt.Sprintf("%d packages processed", numPublished)))
+	_, err := fmt.Fprintf(w, "%d packages processed", numPublished)
 	if err != nil {
 		http.Error(w, "unexpected error during http server write: %w", http.StatusInternalServerError)
 	}

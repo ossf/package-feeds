@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	FeedName          = "pypi"
-	updatesPath       = "/rss/updates.xml"
-	packagePathFormat = "/rss/project/%s/releases.xml"
+	FeedName    = "pypi"
+	updatesPath = "/rss/updates.xml"
 )
 
 var (
@@ -106,8 +105,7 @@ func fetchCriticalPackages(baseURL string, packageList []string) ([]*Package, []
 
 	for _, pkgName := range packageList {
 		go func(pkgName string) {
-			packageDataPath := fmt.Sprintf(packagePathFormat, pkgName)
-			pkgURL, err := url.JoinPath(baseURL, packageDataPath)
+			pkgURL, err := url.JoinPath(baseURL, "rss", "project", url.PathEscape(pkgName), "releases.xml")
 			if err != nil {
 				errChannel <- feeds.PackagePollError{Name: pkgName, Err: err}
 				return

@@ -48,7 +48,7 @@ func TestCanParseFeed(t *testing.T) {
 	// This time is automatically generated at approx 1 minutes ago. The threshold of 70s
 	// ensures this test doesn't fail with the multiple mocked API requests.
 	wantCutoff := time.Now().UTC()
-	if gotCutoff == cutoff || gotCutoff.Sub(wantCutoff).Abs() > (70*time.Second) {
+	if gotCutoff.Equal(cutoff) || gotCutoff.Sub(wantCutoff).Abs() > (70*time.Second) {
 		t.Errorf("Latest() cutoff %v, want %v", gotCutoff, wantCutoff)
 	}
 

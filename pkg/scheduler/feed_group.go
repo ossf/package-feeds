@@ -136,7 +136,7 @@ func (fg *FeedGroup) publishPackages(pkgs []*feeds.Package) (int, error) {
 			log.WithField("name", pkg.Name).WithError(err).Error("Error marshaling package")
 			errs = append(errs, err)
 		}
-		if err := (fg.publisher).Send(context.Background(), b); err != nil {
+		if err := fg.publisher.Send(context.Background(), b); err != nil {
 			log.WithField("name", pkg.Name).WithError(err).Error("Error sending package to upstream publisher")
 			errs = append(errs, err)
 		}

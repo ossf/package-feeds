@@ -408,7 +408,7 @@ func TestPyPIArtifactsLive(t *testing.T) {
 		t.Fatalf("feed.Latest returned error: %v", errs)
 	}
 
-	if cutoff == gotCutoff {
+	if cutoff.Equal(gotCutoff) {
 		t.Errorf("Latest() cutoff did not change")
 	}
 

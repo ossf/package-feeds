@@ -18,6 +18,7 @@ func main() {
 	// connections between requests. This only applies to HTTP1. HTTP2 requests
 	// are multiplexed over a single TCP connection. HTTP2 is supported by
 	// all the current feeds.
+	//nolint:errcheck // DefaultTransport is a built-in *http.Transport.
 	http.DefaultTransport.(*http.Transport).MaxIdleConnsPerHost = 8
 
 	configPath, useConfig := os.LookupEnv("PACKAGE_FEEDS_CONFIG_PATH")
@@ -42,7 +43,7 @@ func main() {
 	log.Infof("Using %q publisher", pub.Name())
 
 	scheduledFeeds, err := appConfig.GetScheduledFeeds()
-	feedNames := []string{}
+	feedNames := make([]string, 0, len(scheduledFeeds))
 	for k := range scheduledFeeds {
 		feedNames = append(feedNames, k)
 	}
