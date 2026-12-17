@@ -1,4 +1,4 @@
-certifi==2024.7.4
+certifi==2026.10.18
 chardet==4.0.0
 confluent-kafka==2.5.0
 idna==3.15
