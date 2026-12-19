@@ -450,10 +450,10 @@ func TestProcessRawChangelog(t *testing.T) {
 		if i < len(actualResults) {
 			a := actualResults[i]
 			if a != e {
-				t.Errorf("Mismatch between expectedResult[%d] and actualResult[%d]: want %s, got %s", i, i, e, a)
+				t.Errorf("Mismatch between expectedResult[%d] and actualResult[%d]: want %v, got %v", i, i, e, a)
 			}
 		} else {
-			t.Errorf("expectedResult[%d] with value %s but got no actual result with this index", i, e)
+			t.Errorf("expectedResult[%d] with value %v but got no actual result with this index", i, e)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package pypi
 import (
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/kolo/xmlrpc"
@@ -18,15 +19,30 @@ const (
 // We care about changelog entries where the action is 'add X file <filename>'.
 var archiveUploadAction = regexp.MustCompile("add (.*) file (.*)")
 
+// initialSerialLookback is how many changelog serials before the newest one the first request
+// asks for. PyPI's changelog is addressed by serial number rather than by time, so on the first
+// run there is no serial to continue from; entries older than the cutoff are dropped afterwards.
+const initialSerialLookback = 10000
+
 type ArtifactFeed struct {
 	baseURL string
 	options feeds.FeedOptions
+	// state is shared between copies of the feed, as Latest has a value receiver.
+	state *serialState
+}
+
+// serialState remembers the last changelog serial seen, so each run continues where the
+// previous one stopped.
+type serialState struct {
+	mu         sync.Mutex
+	lastSerial int64
 }
 
 func NewArtifactFeed(feedOptions feeds.FeedOptions) (*ArtifactFeed, error) {
 	return &ArtifactFeed{
 		baseURL: "https://pypi.org/pypi",
 		options: feedOptions,
+		state:   &serialState{},
 	}, nil
 }
 
@@ -36,12 +52,36 @@ func (feed ArtifactFeed) Latest(cutoff time.Time) ([]*feeds.Package, time.Time, 
 		return nil, cutoff, []error{err}
 	}
 
-	changelogEntries, err := getPyPIChangeLog(client, cutoff)
+	feed.state.mu.Lock()
+	defer feed.state.mu.Unlock()
+
+	since := feed.state.lastSerial
+	if since == 0 {
+		var last int64
+		if err := client.Call("changelog_last_serial", nil, &last); err != nil {
+			return nil, cutoff, []error{err}
+		}
+		since = last - initialSerialLookback
+		if since < 0 {
+			since = 0
+		}
+	}
+
+	changelogEntries, err := getPyPIChangeLog(client, since)
 	if err != nil {
 		return nil, cutoff, []error{err}
 	}
 
-	pkgs := getUploadedArtifacts(changelogEntries)
+	for _, e := range changelogEntries {
+		if e.Serial > feed.state.lastSerial {
+			feed.state.lastSerial = e.Serial
+		}
+	}
+	if feed.state.lastSerial == 0 {
+		feed.state.lastSerial = since
+	}
+
+	pkgs := feeds.ApplyCutoff(getUploadedArtifacts(changelogEntries), cutoff)
 	return pkgs, feeds.FindCutoff(cutoff, pkgs), nil
 }
 
@@ -59,6 +99,7 @@ type pypiChangelogEntry struct {
 	Timestamp   time.Time
 	Action      string
 	ArchiveName string
+	Serial      int64
 }
 
 func (e *pypiChangelogEntry) isArchiveUpload() bool {
@@ -69,13 +110,14 @@ func (e *pypiChangelogEntry) String() string {
 	return fmt.Sprintf("%s (%s): %s ts=%s", e.Name, e.Version, e.Action, e.Timestamp)
 }
 
-// getPyPIChangeLog returns a list of PyPI changelog entries since the given timestamp
-// defined by https://warehouse.pypa.io/api-reference/xml-rpc.html#changelog-since-with-ids-false
-func getPyPIChangeLog(client *xmlrpc.Client, since time.Time) ([]pypiChangelogEntry, error) {
-	// Raw result structure is array[array[string, string|nil, int64, string (, int64 if with_ids=true) ]]
+// getPyPIChangeLog returns a list of PyPI changelog entries after the given serial
+// defined by https://warehouse.pypa.io/api-reference/xml-rpc.html#changelog-since-serial-since-serial
+// (the older `changelog` method is deprecated and PyPI now answers it with an error).
+func getPyPIChangeLog(client *xmlrpc.Client, since int64) ([]pypiChangelogEntry, error) {
+	// Raw result structure is array[array[string, string|nil, int64, string, int64]]
 	// which cannot be represented in Go (struct mapping is not supported by library)
 	var result [][]interface{}
-	if err := client.Call("changelog", []interface{}{since.Unix(), false}, &result); err != nil {
+	if err := client.Call("changelog_since_serial", []interface{}{since}, &result); err != nil {
 		return nil, err
 	}
 
@@ -98,6 +140,7 @@ func processRawChangelogItem(data []interface{}) pypiChangelogEntry {
 		version: string (nullable)
 		timestamp: int64
 		action: string
+		serial: int64 (only returned by changelog_since_serial)
 	*/
 	name, ok := data[0].(string)
 	if !ok {
@@ -115,6 +158,10 @@ func processRawChangelogItem(data []interface{}) pypiChangelogEntry {
 	if !ok {
 		action = ""
 	}
+	var serial int64
+	if len(data) > 4 {
+		serial, _ = data[4].(int64)
+	}
 
 	archiveName := ""
 	// Changelog entries corresponding to new archives being added have an action string
@@ -131,6 +178,7 @@ func processRawChangelogItem(data []interface{}) pypiChangelogEntry {
 		Timestamp:   time.Unix(unixTimestamp, 0),
 		Action:      action,
 		ArchiveName: archiveName,
+		Serial:      serial,
 	}
 }
 
