@@ -1,9 +1,11 @@
 package nuget
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,4 +163,85 @@ func makeTestURL(suffix string) (string, error) {
 		return "", err
 	}
 	return testEndpoint.ResolveReference(path).String(), nil
+}
+
+func newMockedNugetFeed(t *testing.T, handlers map[string]testutils.HTTPHandlerFunc) (*Feed, func()) {
+	t.Helper()
+	handlers[indexPath] = indexMock
+	handlers["/v3/catalog0/index.json"] = catalogMock
+	srv := testutils.HTTPServerMock(handlers)
+	var err error
+	testEndpoint, err = url.Parse(srv.URL)
+	if err != nil {
+		srv.Close()
+		t.Fatalf("Unexpected error during test url parsing: %v", err)
+	}
+	sut, err := New(feeds.FeedOptions{})
+	if err != nil {
+		srv.Close()
+		t.Fatalf("Failed to create nuget feed: %v", err)
+	}
+	sut.baseURL = srv.URL
+	return sut, srv.Close
+}
+
+func TestPackageDetailNotFound(t *testing.T) {
+	// The catalog page lists a package whose details cannot be fetched, so nothing is polled.
+	sut, closeSrv := newMockedNugetFeed(t, map[string]testutils.HTTPHandlerFunc{
+		"/v3/catalog0/page1.json": catalogPageMock,
+	})
+	defer closeSrv()
+
+	pkgs, _, errs := sut.Latest(time.Now().Add(-5 * time.Minute))
+	if len(pkgs) != 0 {
+		t.Fatalf("Latest() produced %d packages instead of none", len(pkgs))
+	}
+	if len(errs) != 2 {
+		t.Fatalf("Latest() returned %d errors when 2 were expected: %v", len(errs), errs)
+	}
+	var pollErr feeds.PackagePollError
+	if !errors.As(errs[0], &pollErr) {
+		t.Fatalf("expected a feeds.PackagePollError, got %T: %v", errs[0], errs[0])
+	}
+	if !strings.HasSuffix(pollErr.Name, "new.expected.package.0.0.1.json") {
+		t.Errorf("PackagePollError named %q, want the package detail URL", pollErr.Name)
+	}
+	if !errors.Is(errs[len(errs)-1], feeds.ErrNoPackagesPolled) {
+		t.Fatalf("expected the last error to be ErrNoPackagesPolled, got: %v", errs[len(errs)-1])
+	}
+}
+
+func TestPackageDetailPartialNotFound(t *testing.T) {
+	// Two packages are listed but only one has details available.
+	pageMock := func(w http.ResponseWriter, _ *http.Request) {
+		item := `{"@id": "%s", "@type": "nuget:PackageDetails", "commitTimeStamp": "%s"}`
+		now := time.Now().UTC().Format(time.RFC3339)
+		okURL, _ := makeTestURL("v3/catalog0/data/somecatalog/new.expected.package.0.0.1.json")
+		missingURL, _ := makeTestURL("v3/catalog0/data/somecatalog/missing.package.0.0.1.json")
+		response := fmt.Sprintf(`{"items": [%s, %s]}`,
+			fmt.Sprintf(item, okURL, now), fmt.Sprintf(item, missingURL, now))
+		if _, err := w.Write([]byte(response)); err != nil {
+			http.Error(w, testutils.UnexpectedWriteError(err), http.StatusInternalServerError)
+		}
+	}
+	sut, closeSrv := newMockedNugetFeed(t, map[string]testutils.HTTPHandlerFunc{
+		"/v3/catalog0/page1.json": pageMock,
+		"/v3/catalog0/data/somecatalog/new.expected.package.0.0.1.json": packageDetailMock,
+	})
+	defer closeSrv()
+
+	pkgs, _, errs := sut.Latest(time.Now().Add(-5 * time.Minute))
+	if len(pkgs) != 1 {
+		t.Fatalf("Latest() produced %d packages instead of the expected 1", len(pkgs))
+	}
+	if len(errs) != 1 {
+		t.Fatalf("Latest() returned %d errors when 1 was expected: %v", len(errs), errs)
+	}
+	var pollErr feeds.PackagePollError
+	if !errors.As(errs[0], &pollErr) {
+		t.Fatalf("expected a feeds.PackagePollError, got %T: %v", errs[0], errs[0])
+	}
+	if !strings.HasSuffix(pollErr.Name, "missing.package.0.0.1.json") {
+		t.Errorf("PackagePollError named %q, want the missing package detail URL", pollErr.Name)
+	}
 }

@@ -214,13 +214,18 @@ func (feed Feed) Latest(cutoff time.Time) ([]*feeds.Package, time.Time, []error)
 
 			pkgInfo, err := fetchPackageInfo(catalogLeafNode.URI)
 			if err != nil {
-				errs = append(errs, err)
+				// The catalog leaf only carries the URL of the package details, so use that as the name.
+				errs = append(errs, feeds.PackagePollError{Name: catalogLeafNode.URI, Err: err})
 				continue
 			}
 
 			pkg := feeds.NewPackage(pkgInfo.Created, pkgInfo.PackageID, pkgInfo.Version, FeedName)
 			pkgs = append(pkgs, pkg)
 		}
+	}
+	if len(pkgs) == 0 && len(errs) > 0 {
+		// Every package that was polled for failed.
+		return nil, cutoff, append(errs, feeds.ErrNoPackagesPolled)
 	}
 	newCutoff := feeds.FindCutoff(cutoff, pkgs)
 	pkgs = feeds.ApplyCutoff(pkgs, cutoff)
