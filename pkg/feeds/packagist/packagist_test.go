@@ -3,6 +3,7 @@ package packagist
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,4 +144,71 @@ func versionMock(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
+}
+
+func newMockedFeed(t *testing.T, versionHandler testutils.HTTPHandlerFunc) (*Feed, func()) {
+	t.Helper()
+	handlers := map[string]testutils.HTTPHandlerFunc{
+		"/p2/":                   versionHandler,
+		"/metadata/changes.json": changesMock,
+	}
+	srv := testutils.HTTPServerMock(handlers)
+	feed, err := New(feeds.FeedOptions{})
+	if err != nil {
+		srv.Close()
+		t.Fatalf("Failed to create packagist feed: %v", err)
+	}
+	feed.updateHost = srv.URL
+	feed.versionHost = srv.URL
+	return feed, srv.Close
+}
+
+func TestPackagistPartialVersionNotFound(t *testing.T) {
+	t.Parallel()
+
+	// Only ossf/package has version data, ossf/package~dev is a 404.
+	feed, closeSrv := newMockedFeed(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/p2/ossf/package~dev.json" {
+			http.NotFound(w, r)
+			return
+		}
+		versionMock(w, r)
+	})
+	defer closeSrv()
+
+	pkgs, _, errs := feed.Latest(time.Unix(1614513658, 0))
+	if len(pkgs) != 1 {
+		t.Fatalf("Latest() produced %v packages instead of the expected 1", len(pkgs))
+	}
+	if len(errs) != 1 {
+		t.Fatalf("feed.Latest() returned %v errors when 1 was expected", len(errs))
+	}
+	var pollErr feeds.PackagePollError
+	if !errors.As(errs[0], &pollErr) {
+		t.Fatalf("expected a feeds.PackagePollError, got %T: %v", errs[0], errs[0])
+	}
+	if pollErr.Name != "ossf/package~dev" {
+		t.Errorf("PackagePollError named %q, want %q", pollErr.Name, "ossf/package~dev")
+	}
+	if !strings.Contains(errs[0].Error(), "404") {
+		t.Errorf("expected the wrapped 404 in the error, got: %v", errs[0])
+	}
+}
+
+func TestPackagistAllVersionsNotFound(t *testing.T) {
+	t.Parallel()
+
+	feed, closeSrv := newMockedFeed(t, testutils.NotFoundHandlerFunc)
+	defer closeSrv()
+
+	pkgs, _, errs := feed.Latest(time.Unix(1614513658, 0))
+	if len(pkgs) != 0 {
+		t.Fatalf("Latest() produced %v packages instead of none", len(pkgs))
+	}
+	if len(errs) != 3 {
+		t.Fatalf("feed.Latest() returned %v errors when 3 were expected", len(errs))
+	}
+	if !errors.Is(errs[len(errs)-1], feeds.ErrNoPackagesPolled) {
+		t.Fatalf("expected the last error to be ErrNoPackagesPolled, got: %v", errs[len(errs)-1])
+	}
 }

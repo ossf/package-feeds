@@ -133,10 +133,14 @@ func (f Feed) Latest(cutoff time.Time) ([]*feeds.Package, time.Time, []error) {
 		}
 		updates, err := fetchVersionInformation(f.versionHost, pkg)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("error in fetching version information: %w", err))
+			errs = append(errs, feeds.PackagePollError{Name: pkg.Package, Err: err})
 			continue
 		}
 		pkgs = append(pkgs, updates...)
+	}
+	if len(pkgs) == 0 && len(errs) > 0 {
+		// Every package that was polled for failed.
+		return nil, cutoff, append(errs, feeds.ErrNoPackagesPolled)
 	}
 	newCutoff := feeds.FindCutoff(cutoff, pkgs)
 	pkgs = feeds.ApplyCutoff(pkgs, cutoff)
