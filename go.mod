@@ -9,8 +9,8 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/sirupsen/logrus v1.10.2
 	github.com/xeipuuv/gojsonschema v1.2.0
-	gocloud.dev v0.50.0
-	gocloud.dev/pubsub/kafkapubsub v0.50.0
+	gocloud.dev v0.51.0
+	gocloud.dev/pubsub/kafkapubsub v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
